@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide | QUEST-DL</title>
+<meta name="description" content="Installation, data formats, settings and API reference of QUEST-DL.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+<a class="wordmark" href="index.html">QUEST-DL</a>
+<nav class="nav" aria-label="Main"><a href="index.html">Overview</a><a href="guide.html" aria-current="page">Guide</a><a href="tutorials.html">Tutorials</a><a href="models.html">Models</a></nav></div></header>
+<main id="main">
+<div class="wrap doc">
+<nav class="toc" aria-label="On this page" data-toc></nav>
+<div class="article">
+<h1>Guide</h1>
+<p class="lede">Installation, data formats, settings and the API of QUEST-DL.</p>
+
+<h2 id="install">Installation</h2>
+<p>QUEST-DL requires Python 3.10 or later. Install the dependencies and place the <code>QuestDL/</code> folder next to the scripts that import it.</p>
+<div class="code"><pre><code>pip install torch numpy pandas scikit-learn matplotlib tqdm</code></pre></div>
+<div class="code tree"><pre><code>Project/
+  QuestDL/                  the package
+  run_case1.py              a run script (outside QuestDL/)
+  CAMELS_IND_Catchments_Streamflow_Sufficient/</code></pre></div>
+<p>With this layout, <code>from QuestDL.pipeline import QuestRun</code> works from the project folder. A GPU is optional; <code>device="auto"</code> uses CUDA when available.</p>
+
+<h2 id="data">Data</h2>
+<p>The data format is selected with <code>data_format</code> in <code>load_data</code>.</p>
+<div class="table-wrap"><table>
+<thead><tr><th><code>data_format</code></th><th>Source</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>"camels_ind"</code> (default)</td><td>CAMELS-IND, streamflow-sufficient download</td><td>Gauges are grouped by river basin. Pass <code>basin_name</code>, for example <code>"Subernarekha"</code> or <code>"Mahanadi"</code>.</td></tr>
+<tr><td><code>"generic"</code></td><td>CSV tables of any catchments</td><td>File and column names are set with <code>data_schema</code> (see below).</td></tr>
+<tr><td><code>DataAdapter</code> instance</td><td>Any other source</td><td>A user-written subclass of <code>QuestDL.preprocessing.adapters.DataAdapter</code>.</td></tr>
+</tbody></table></div>
+<p>An adapter returns, for a set of groups, the observed discharge of each gauge, its forcing variables, a table of static attributes that includes the catchment area, and the group of each gauge. A group is a river basin, a region or any other label; <code>basin_name</code>, <code>train_basins</code> and <code>"ALL"</code> refer to groups.</p>
+
+<h3 id="own-data">User-supplied data (generic format)</h3>
+<p>The default layout is one attribute table, one discharge table and one forcing file per gauge. All names can be changed.</p>
+<div class="code tree"><pre><code>my_data/
+  attributes.csv        one row per gauge
+  streamflow.csv        date + one column per gauge
+  forcings/
+    G01.csv             date + one column per forcing variable
+    G02.csv</code></pre></div>
+<div class="table-wrap"><table>
+<thead><tr><th>File</th><th>Content</th></tr></thead>
+<tbody>
+<tr><td><code>attributes.csv</code></td><td><code>gauge_id</code> and <code>area_km2</code> (required); optional <code>basin</code>, <code>lat</code>, <code>lon</code> and any number of numeric static attributes.</td></tr>
+<tr><td><code>streamflow.csv</code></td><td>A date column, then one column per gauge named as its <code>gauge_id</code>. Missing days may be empty. Alternatively, one file per gauge in <code>streamflow_dir</code>.</td></tr>
+<tr><td><code>forcings/&lt;gauge_id&gt;.csv</code></td><td>A date column, then one column per forcing variable. All gauges must have the same columns, and every column is a model input.</td></tr>
+</tbody></table></div>
+<p>The date is read from a <code>date</code> column, from the column named in <code>data_schema["date_col"]</code>, or from <code>year</code>, <code>month</code> and <code>day</code> columns. Discharge is converted to mm/day using the catchment area. Set <code>discharge_unit</code> to <code>"m3s"</code> (default), <code>"cfs"</code>, <code>"l_s"</code>, <code>"m3_day"</code> or <code>"mm_day"</code>. Windows that contain a missing forcing value are skipped.</p>
+<p>Names, units and transformations are set in <code>data_schema</code>. Unknown keys raise an error.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>attributes_file</code>, <code>id_col</code></td><td><code>attributes.csv</code>, <code>gauge_id</code></td><td>Attribute table and its gauge identifier.</td></tr>
+<tr><td><code>area_col</code>, <code>area_unit</code></td><td><code>area_km2</code>, <code>km2</code></td><td>Catchment area column and its unit: <code>km2</code>, <code>m2</code>, <code>ha</code>, <code>mi2</code> or <code>acre</code>.</td></tr>
+<tr><td><code>group_col</code></td><td><code>basin</code></td><td>Optional column that groups gauges. Without it, all gauges form one group.</td></tr>
+<tr><td><code>lat_col</code>, <code>lon_col</code></td><td><code>lat</code>, <code>lon</code></td><td>Coordinates, used for the gauge map.</td></tr>
+<tr><td><code>streamflow_file</code>, <code>streamflow_dir</code>, <code>flow_col</code></td><td><code>streamflow.csv</code>, <code>None</code>, <code>None</code></td><td>One table with a column per gauge, or a folder with one file per gauge and the name of its flow column.</td></tr>
+<tr><td><code>forcings_dir</code></td><td><code>forcings</code></td><td>Folder with one forcing file per gauge.</td></tr>
+<tr><td><code>date_col</code>, <code>date_format</code></td><td><code>None</code>, <code>None</code></td><td>Date column and format, for example <code>"%d/%m/%Y"</code>.</td></tr>
+<tr><td><code>static_cols</code></td><td><code>None</code></td><td>Static attributes to use. <code>None</code> uses every numeric column.</td></tr>
+<tr><td><code>log_dyn_vars</code>, <code>log_static_vars</code></td><td><code>None</code></td><td>Columns transformed with log(1 + x), for example precipitation. The area is always included.</td></tr>
+</tbody></table></div>
+<p>A data folder can be checked before training. The function lists the gauges, groups and variables found and stops with a message if the layout is invalid:</p>
+<div class="code"><pre><code class="lang-python">from QuestDL.preprocessing.generic import check_data
+check_data("/path/to/my_data")
+check_data("/path/to/my_data", area_unit="m2", date_format="%d/%m/%Y")   # schema keys as arguments</code></pre></div>
+<p>Tutorial 3 gives a complete example.</p>
+
+<h3 id="custom-adapter">Custom adapter</h3>
+<p>A new data source is added by subclassing <code>DataAdapter</code> and passing an instance as <code>data_format</code>. The methods to implement are <code>gauge_groups</code>, <code>groups</code>, <code>default_dyn_vars</code>, <code>default_static_vars</code> and <code>load</code>; <code>coordinates</code>, <code>attribute_table</code> and <code>check</code> are optional.</p>
+<div class="code"><pre><code class="lang-python">from QuestDL.preprocessing.adapters import DataAdapter, AREA_COL
+
+class MyAdapter(DataAdapter):
+    def load(self, groups, dyn_vars=None, static_vars=None, label=None):
+        # observed  {gauge_id: DataFrame with one flow column (mm/day), daily DatetimeIndex}
+        # forcings  {gauge_id: DataFrame, one column per forcing variable}
+        # static    DataFrame indexed by gauge_id, with the column AREA_COL (km2)
+        # group_of  {gauge_id: group name}
+        ...
+        return observed, forcings, static, group_of
+
+run.load_data(data_dir="/path/to/data", data_format=MyAdapter(), basin_name="MyRegion")</code></pre></div>
+
+<h2 id="scope">Training scope and gauge selection</h2>
+<p>Three arguments of <code>load_data</code> define which gauges are evaluated and which are used for training.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Argument</th><th>Values</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>gauges</code></td><td><code>None</code> or a list of station numbers</td><td>Gauges to evaluate. <code>None</code> evaluates the whole group (basin). Leading zeros are ignored, so <code>6006</code>, <code>"6006"</code> and <code>"06006"</code> are the same gauge.</td></tr>
+<tr><td><code>train_basins</code></td><td><code>None</code>, a list of groups or <code>"ALL"</code></td><td>Groups used for training. <code>None</code> trains on the group of <code>basin_name</code>.</td></tr>
+<tr><td><code>holdout_target</code></td><td><code>False</code> or <code>True</code></td><td>If <code>True</code>, the evaluated gauges are excluded from training (prediction in ungauged catchments).</td></tr>
+<tr><td><code>train_on</code></td><td><code>"basin"</code> or <code>"gauge"</code></td><td>With <code>gauges</code>: train on the whole group, or on the listed gauges only.</td></tr>
+</tbody></table></div>
+<p><code>train_scope</code> sets these arguments with one value: <code>"group"</code> (the evaluated group only), <code>"all"</code> (every group in the data), <code>"holdout"</code> (every group except the evaluated gauges) or <code>"gauge"</code> (the listed gauges only, which requires <code>gauges</code>). Gauges from different groups cannot be listed in one run. <code>find_gauge</code> returns the id and group of a station:</p>
+<div class="code"><pre><code class="lang-python">from QuestDL.pipeline import find_gauge
+find_gauge("/path/to/CAMELS_IND_Catchments_Streamflow_Sufficient", 6006)</code></pre></div>
+<p>Gauges can be removed before training and scoring with <code>exclude_gauges</code>, and every series can be cut at a date with <code>data_end</code>. The function <code>apply_quality_options</code> applies both.</p>
+
+<h2 id="timestep">Time step, windows and scaling</h2>
+<p>The record is split by date: training until <code>train_end</code>, validation until <code>val_end</code>, and testing afterwards. <code>window</code> is the number of time steps of forcing given to the model (days for <code>timestep="daily"</code>, months for <code>"monthly"</code>). For <code>timestep="monthly"</code>, the daily rates are averaged to monthly means, and a month is used if it has at least <code>min_days</code> valid days.</p>
+<p>The target is converted to mm/day and transformed with <code>target_transform</code> (<code>"none"</code>, <code>"sqrt"</code> or <code>"log"</code>). With <code>target_scaling="pooled"</code>, one mean and standard deviation is computed from all training gauges; with <code>"gauge"</code>, each gauge uses its own. Forcings and static attributes are standardised with training-period statistics.</p>
+
+<h2 id="clusters">Clustering</h2>
+<p>With <code>use_clusters=True</code>, gauges are grouped by k-means on standardised static attributes (<code>cluster_features</code>, by default the static inputs of the model) and one model is trained per cluster. If <code>n_clusters</code> is <code>None</code>, the number of clusters is the one with the highest silhouette score between <code>k_min</code> and <code>k_max</code>. Clusters with fewer than <code>min_cluster_gauges</code> gauges are merged into the nearest larger cluster. A fixed assignment can be given as <code>cluster_map={gauge_id: cluster}</code>, in which case no k-means is run and no clusters are merged.</p>
+
+<h2 id="training">Training</h2>
+<p>Models are trained with the Adam optimiser and a reduce-on-plateau learning-rate schedule. The loss is <code>"MSE"</code>, <code>"NSE"</code> or <code>"KGE"</code> for all models. Training stops when the validation loss has not improved for <code>early_stopping_patience</code> epochs, and the weights of the best epoch are kept. Each epoch uses <code>samples_per_epoch</code> randomly drawn windows (<code>None</code> uses all). With <code>n_seeds</code> greater than 1, an ensemble of models is trained and its mean is used as the prediction. With <code>finetune=True</code>, the model is first trained on all training gauges and then continued on the evaluated gauges alone, with <code>finetune_epochs</code> and <code>finetune_lr</code>.</p>
+<div class="note">The default <code>n_epochs</code> in <code>QuestDL/config.py</code> is 2, which is suitable for testing the installation. Set a larger value for full runs.</div>
+
+<h2 id="uncertainty">Uncertainty</h2>
+<p>Both methods use the trained models and the test period (<code>period="test"</code>) or, with <code>period="all"</code>, the whole record.</p>
+<ul>
+<li><strong>Epistemic uncertainty.</strong> <code>uncertainty()</code> keeps dropout active at prediction time and draws <code>mc_samples</code> predictions (Monte Carlo dropout).</li>
+<li><strong>Input (aleatoric) uncertainty.</strong> <code>aleatoric()</code> perturbs the meteorological forcings and predicts again <code>aleatoric_samples</code> times. An error e is drawn independently for every time step from a normal distribution with mean 0 and standard deviation <code>aleatoric_scale</code>. Precipitation and potential evapotranspiration are multiplied by 1 + e; other variables are shifted by e times their standard deviation across the record for the same day of the year (month for monthly models). <code>aleatoric_seed</code> fixes the random numbers.</li>
+</ul>
+<p>The band is the 5th to 95th percentile of the runs. The files contain the runs, their mean and standard deviation, the band, the observed and the predicted series. <code>P_R_Factor(...).csv</code> gives, for each gauge, the P-factor (fraction of observations inside the band) and the R-factor (mean band width divided by the standard deviation of the observations). Setting <code>run_mc_dropout=True</code> or <code>run_aleatoric=True</code> makes <code>run_all()</code> call the steps.</p>
+
+<h2 id="folders">Folders</h2>
+<p>There are no default folders. If one of them is missing, the run stops with the message <code>Folder(s) not set</code> and names it.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Argument</th><th>Set in</th><th>Content</th></tr></thead>
+<tbody>
+<tr><td><code>data_dir</code></td><td><code>load_data</code></td><td>Input data. Must exist.</td></tr>
+<tr><td><code>results_dir</code></td><td><code>QuestRun</code></td><td>Metrics, predictions and figures.</td></tr>
+<tr><td><code>model_dir</code></td><td><code>QuestRun</code></td><td>Trained weights and loss histories.</td></tr>
+</tbody></table></div>
+<p><code>figures_dir</code>, <code>metrics_dir</code> and <code>predictions_dir</code> override the location of the respective outputs.</p>
+
+<h2 id="quick-start">Quick start</h2>
+<p>A first run with two epochs confirms that the paths and the data are valid.</p>
+<div class="code"><pre><code class="lang-python">from QuestDL.pipeline import QuestRun
+run = QuestRun(run_tag="test", results_dir="/path/results", model_dir="/path/models")
+run.load_data(data_dir="/path/data", basin_name="Subernarekha")
+run.setup(model_name="GRUStatDyn", epochs=2)
+run.train()
+run.evaluate()
+run.save_results()
+run.plot()</code></pre></div>
+
+<h2 id="several-models">Several models</h2>
+<p><code>fork()</code> returns a run that shares the loaded data, so the data are read once and each model is trained from its own fork. <code>compare_models</code> then writes one comparison sheet and two tables.</p>
+<div class="code"><pre><code class="lang-python">from QuestDL.comparison import compare_models
+
+runs = {}
+for name in ["LSTMOnlyDyn", "GRUStatDyn", "Transformer"]:
+    r = run.fork()
+    r.setup(model_name=name, epochs=200)
+    r.train(); r.evaluate(); r.save_results()
+    runs[name] = r
+compare_models(runs, path="/path/results/Comparison", title="Subernarekha")</code></pre></div>
+<p>The script <code>CaseStudy1_Subarnarekha/run_case1.py</code> runs all ten models in this way and continues with the next model if one fails.</p>
+
+<h2 id="api">API reference</h2>
+<h3>QuestRun</h3>
+<code class="sig">QuestRun(**options)</code>
+<p>Holds the configuration of one experiment. Any key of <code>QuestDL/config.py</code> can be given here or in later calls; unknown keys raise an error. The aliases <code>epochs</code>, <code>model</code>, <code>lr</code>, <code>tag</code> and <code>basin</code> are accepted for <code>n_epochs</code>, <code>model_name</code>, <code>learning_rate</code>, <code>run_tag</code> and <code>basin_name</code>.</p>
+<code class="sig">load_data(**options)</code>
+<p>Reads the data, applies the training scope and builds windows and scalers. Main options: <code>data_dir</code>, <code>data_format</code>, <code>data_schema</code>, <code>basin_name</code>, <code>gauges</code>, <code>train_scope</code>, <code>train_basins</code>, <code>holdout_target</code>, <code>train_on</code>, <code>exclude_gauges</code>, <code>data_end</code>, <code>timestep</code>, <code>window</code>, <code>train_end</code>, <code>val_end</code>, <code>target_transform</code>, <code>target_scaling</code>, <code>discharge_unit</code>, <code>dyn_vars</code>, <code>static_vars</code>.</p>
+<code class="sig">setup(**options)</code>
+<p>Builds the model plan (model, hyperparameters, clusters) and prints a summary.</p>
+<code class="sig">train()  evaluate()  save_results(path=, predictions_dir=, metrics_dir=)</code>
+<p><code>train</code> fits the models and saves the best-epoch weights, <code>evaluate</code> computes the metrics of every gauge and period, and <code>save_results</code> writes the metrics, predictions and settings.</p>
+<code class="sig">plot(path=, which=, fmt=, dpi=, show=)</code>
+<p><code>which</code> selects the figure sheets: <code>overview</code>, <code>performance</code>, <code>diagnostics</code> and <code>clusters</code>.</p>
+<code class="sig">uncertainty(period="test")  aleatoric(n_samples=, scale=, period="test")</code>
+<p>See <a href="#uncertainty">Uncertainty</a>.</p>
+<code class="sig">fork(**options)  run_all()  done()</code>
+<p><code>run_all</code> executes setup, training, evaluation, saving, plotting and, if enabled, the uncertainty steps.</p>
+<h3>compare_models</h3>
+<code class="sig">compare_models(runs, path, title="QUEST-DL", gauge=None, fmt="png", dpi=140, show=False)</code>
+<p><code>runs</code> is a dictionary of finished runs. The function writes <code>model_comparison.png</code>, <code>model_comparison_summary.csv</code> and <code>model_comparison_by_cluster.csv</code> to <code>path</code>.</p>
+
+<h2 id="settings">Common settings</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>model_name</code></td><td><code>EALSTM</code></td><td>One of the ten models (see Models).</td></tr>
+<tr><td><code>timestep</code></td><td><code>daily</code></td><td><code>daily</code> or <code>monthly</code>.</td></tr>
+<tr><td><code>window</code></td><td>365</td><td>Input length in time steps.</td></tr>
+<tr><td><code>train_end</code>, <code>val_end</code></td><td>2000-12-31, 2007-12-31</td><td>End of the training and validation periods.</td></tr>
+<tr><td><code>target_transform</code></td><td><code>sqrt</code></td><td>Applied to discharge in mm/day.</td></tr>
+<tr><td><code>target_scaling</code></td><td><code>pooled</code></td><td><code>pooled</code> or <code>gauge</code>.</td></tr>
+<tr><td><code>hidden_size</code></td><td>128</td><td>Hidden units of the recurrent models.</td></tr>
+<tr><td><code>dropout</code></td><td>0.3</td><td>Dropout rate, also used for Monte Carlo dropout.</td></tr>
+<tr><td><code>initial_forget_bias</code></td><td>3.0</td><td>Initial bias of the forget gate.</td></tr>
+<tr><td><code>loss</code></td><td><code>MSE</code></td><td><code>MSE</code>, <code>NSE</code> or <code>KGE</code>.</td></tr>
+<tr><td><code>n_epochs</code></td><td>2</td><td>Maximum number of epochs.</td></tr>
+<tr><td><code>batch_size</code></td><td>256</td><td>Windows per batch.</td></tr>
+<tr><td><code>learning_rate</code>, <code>weight_decay</code></td><td>1e-3, 1e-5</td><td>Adam settings.</td></tr>
+<tr><td><code>lr_scheduler</code>, <code>lr_patience</code></td><td><code>plateau</code>, 3</td><td>Learning-rate schedule.</td></tr>
+<tr><td><code>early_stopping_patience</code></td><td>10</td><td>Epochs without improvement before stopping.</td></tr>
+<tr><td><code>samples_per_epoch</code>, <code>val_samples</code></td><td>50000, 20000</td><td>Random windows per epoch for training and validation; <code>None</code> uses all.</td></tr>
+<tr><td><code>n_seeds</code>, <code>seed</code></td><td>1, 42</td><td>Ensemble size and first seed.</td></tr>
+<tr><td><code>device</code></td><td><code>auto</code></td><td><code>auto</code>, <code>cpu</code>, <code>cuda</code>, <code>cuda:1</code> or <code>mps</code>.</td></tr>
+<tr><td><code>use_clusters</code>, <code>n_clusters</code>, <code>k_min</code>, <code>k_max</code></td><td>False, None, 2, 6</td><td>Clustering (see Clustering).</td></tr>
+<tr><td><code>tcn_kernel</code>, <code>tcn_levels</code></td><td>3, 7</td><td>Kernel size and number of levels of the TCN.</td></tr>
+<tr><td><code>d_model</code>, <code>nhead</code>, <code>num_layers</code>, <code>dim_feedforward</code></td><td>64, 4, 2, 128</td><td>Transformer.</td></tr>
+<tr><td><code>mc_samples</code></td><td>50</td><td>Monte Carlo dropout passes.</td></tr>
+<tr><td><code>aleatoric_samples</code>, <code>aleatoric_scale</code>, <code>aleatoric_seed</code></td><td>50, 1.0, 0</td><td>Forcing perturbation.</td></tr>
+<tr><td><code>plot_start</code>, <code>plot_end</code></td><td>2012-07-01, 2012-11-01</td><td>Period shown in the uncertainty plots.</td></tr>
+<tr><td><code>fig_format</code>, <code>fig_dpi</code></td><td>png, 140</td><td>Figure output (<code>png</code>, <code>pdf</code>, <code>svg</code> or <code>jpg</code>).</td></tr>
+</tbody></table></div>
+<p>The complete list, with comments, is in <code>QuestDL/config.py</code>.</p>
+
+<h2 id="outputs">Output structure</h2>
+<div class="code tree"><pre><code>&lt;results_dir&gt;/&lt;basin&gt;/
+  Metrics/                      station-wise metrics, combined metrics, settings (JSON)
+  Predictions/                  observed and predicted series
+  &lt;model&gt;/&lt;tag&gt;/
+    Figures/                    01_overview, 02_performance, 03_diagnostics, 04_clusters
+    MC_Dropout/                 &lt;gauge&gt;_mc_uncertainty.csv, P_R_Factor(MC_Uncertainty).csv
+    Aleatoric/                  &lt;gauge&gt;_aleatoric.csv, P_R_Factor(Aleatoric).csv
+    Plots/                      uncertainty plots
+  Comparison/&lt;tag&gt;/             compare_models output
+&lt;model_dir&gt;/&lt;basin&gt;/&lt;tag&gt;/
+  Model_path/                   trained weights (.pt)
+  Loss_path/                    loss histories (CSV)</code></pre></div>
+
+<h2 id="selftest">Testing the installation</h2>
+<p>The self-test trains and predicts with each model for a few steps on random data. It checks that the models run, not their accuracy.</p>
+<div class="code"><pre><code class="lang-python">from QuestDL.selftest import check_models
+check_models()                              # all ten models
+check_models(models=["TCN", "EAGRU"])</code></pre></div>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+<h3>No module named QuestDL.pipeline</h3>
+<p>Some editors and notebooks keep an old copy of the package in memory. Restart the kernel, or check which copy is imported:</p>
+<div class="code"><pre><code class="lang-python">import QuestDL
+print(QuestDL.__file__)</code></pre></div>
+<p>The path should point to the <code>QuestDL</code> folder next to the script.</p>
+<h3>Folder(s) not set</h3>
+<p>Pass <code>results_dir</code> and <code>model_dir</code> to <code>QuestRun</code> and <code>data_dir</code> to <code>load_data</code>.</p>
+<h3>Insufficient memory with the TCN</h3>
+<p>Reduce <code>hidden_size</code> (32 is used in the case studies) or <code>batch_size</code>.</p>
+</div></div>
+
+</main>
+<footer class="site-footer"><div class="wrap">
+<p>QUEST-DL is a PyTorch package for streamflow estimation on CAMELS-IND catchments and user-supplied data. Figures and tables on the case-study page are taken from the accompanying manuscript.</p>
+<p>Developed and maintained by Jyoti Yadav and Aatish Anshuman, Indian Institute of Technology Bhubaneswar, India.</p>
+</div></footer>
+<script src="assets/site.js"></script>
+</body>
+</html>

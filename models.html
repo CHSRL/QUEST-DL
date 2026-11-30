@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Models | QUEST-DL</title>
+<meta name="description" content="The ten architectures available in QUEST-DL and how static attributes enter each of them.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+<a class="wordmark" href="index.html">QUEST-DL</a>
+<nav class="nav" aria-label="Main"><a href="index.html">Overview</a><a href="guide.html">Guide</a><a href="tutorials.html">Tutorials</a><a href="models.html" aria-current="page">Models</a></nav></div></header>
+<main id="main">
+<div class="wrap doc">
+<nav class="toc" aria-label="On this page" data-toc></nav>
+<div class="article">
+<h1>Models</h1>
+<p class="lede">Ten architectures with one interface. The model is selected with <code>model_name</code> in <code>setup()</code>; all other steps are unchanged.</p>
+
+<h2 id="families">Families</h2>
+<div class="fam fam-lstm"><h3>LSTM</h3><p>Long short-term memory network. Static catchment attributes are omitted, concatenated with the forcings at every time step, or used to control the input gate (EA-LSTM).</p><div class="names"><span>LSTMOnlyDyn</span><span>LSTMStatDyn</span><span>EALSTM</span></div></div>
+<div class="fam fam-gru"><h3>GRU</h3><p>Gated recurrent unit counterparts of the LSTM models, with fewer parameters.</p><div class="names"><span>GRUOnlyDyn</span><span>GRUStatDyn</span><span>EAGRU</span></div></div>
+<div class="fam fam-attn"><h3>Attention</h3><p>Models that weight the time steps of the input window: recurrent models with an attention layer, and a Transformer encoder.</p><div class="names"><span>LSTMAttention</span><span>GRUAttention</span><span>Transformer</span></div></div>
+<div class="fam fam-conv"><h3>Convolutional</h3><p>Temporal convolutional network with dilated causal convolutions, evaluated in parallel over the window.</p><div class="names"><span>TCN</span></div></div>
+
+<h2 id="table">Overview</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Model</th><th>Family</th><th>Static attributes</th><th>Notes</th></tr></thead>
+<tbody>
+<tr class="fam-lstm"><td class="name">LSTMOnlyDyn</td><td>LSTM</td><td>Not used</td><td>Forcings only.</td></tr>
+<tr class="fam-lstm"><td class="name">LSTMStatDyn</td><td>LSTM</td><td>Concatenated at each time step</td><td></td></tr>
+<tr class="fam-lstm"><td class="name">EALSTM</td><td>LSTM</td><td>Input gate only</td><td>Entity-aware LSTM (Kratzert et al., 2019).</td></tr>
+<tr class="fam-gru"><td class="name">GRUOnlyDyn</td><td>GRU</td><td>Not used</td><td>Forcings only.</td></tr>
+<tr class="fam-gru"><td class="name">GRUStatDyn</td><td>GRU</td><td>Concatenated at each time step</td><td></td></tr>
+<tr class="fam-gru"><td class="name">EAGRU</td><td>GRU</td><td>Update gate only</td><td>The update gate depends on the static attributes alone. Its bias is initialised to the negative of <code>initial_forget_bias</code>.</td></tr>
+<tr class="fam-attn"><td class="name">LSTMAttention</td><td>Attention</td><td>Combined with the attention context</td><td>LSTM with an attention layer.</td></tr>
+<tr class="fam-attn"><td class="name">GRUAttention</td><td>Attention</td><td>Combined with the attention context</td><td>GRU with an attention layer.</td></tr>
+<tr class="fam-attn"><td class="name">Transformer</td><td>Attention</td><td>Combined with the pooled sequence representation</td><td>Encoder. Defaults: <code>d_model</code> 64, 4 heads, 2 layers, feed-forward size 128. A learning rate of 5e-4 is used in the case studies.</td></tr>
+<tr class="fam-conv"><td class="name">TCN</td><td>Convolutional</td><td>Concatenated at each time step</td><td>Seven residual blocks with kernel size 3. Hidden size 32 is used in the case studies.</td></tr>
+</tbody></table></div>
+<p class="tcap">The hidden size of the recurrent models is set with <code>hidden_size</code> (default 128; 64 in the case studies). All models use the same dropout rate, which is also used for Monte Carlo dropout.</p>
+
+<h2 id="selection">Selecting a model</h2>
+<ul>
+<li>The difference between <code>LSTMOnlyDyn</code> and <code>LSTMStatDyn</code> (or the GRU pair) shows what the static attributes add in the study region. Entity-aware models and models that append the attributes use the same inputs but combine them differently.</li>
+<li>For a small number of gauges, models with fewer parameters (GRU) are less prone to over-fitting.</li>
+<li>For many gauges over a region, the models can be combined with clustering.</li>
+<li>The TCN and the Transformer process the window in parallel and can be faster to train than recurrent models on long windows.</li>
+<li>No architecture is best in every setting. Candidates should be compared on the validation period, and <code>compare_models</code> collects several runs in one sheet.</li>
+</ul>
+
+<h2 id="tcn">Receptive field of the TCN</h2>
+<p>With kernel size k and L levels, a prediction depends on 1 + 2(k &minus; 1)(2<sup>L</sup> &minus; 1) time steps. For k = 3 and L = 7 this is 509 steps, which covers the 365-day window used by default. The values are set with <code>tcn_kernel</code> and <code>tcn_levels</code>.</p>
+
+<h2 id="selftest">Checking that every model runs</h2>
+<p>The self-test trains and predicts with each model for a few steps on random data. It tests the implementation, not the accuracy.</p>
+<div class="code"><pre><code class="lang-python">from QuestDL.selftest import check_models
+check_models()                              # all ten models
+check_models(models=["TCN", "EAGRU"])</code></pre></div>
+
+<h2 id="reference">Reference</h2>
+<p>Kratzert, F., Klotz, D., Shalev, G., Klambauer, G., Hochreiter, S., and Nearing, G. (2019). Towards learning universal, regional, and local hydrological behaviors via machine learning applied to large-sample datasets. <em>Hydrology and Earth System Sciences</em>, 23, 5089&ndash;5110.</p>
+</div></div>
+
+</main>
+<footer class="site-footer"><div class="wrap">
+<p>QUEST-DL is a PyTorch package for streamflow estimation on CAMELS-IND catchments and user-supplied data. Figures and tables on the case-study page are taken from the accompanying manuscript.</p>
+<p>Developed and maintained by Jyoti Yadav and Aatish Anshuman, Indian Institute of Technology Bhubaneswar, India.</p>
+</div></footer>
+<script src="assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tutorials | QUEST-DL</title>
+<meta name="description" content="Worked examples: a basin with all models and uncertainty, cluster hold-out prediction, and user-supplied data.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+<a class="wordmark" href="index.html">QUEST-DL</a>
+<nav class="nav" aria-label="Main"><a href="index.html">Overview</a><a href="guide.html">Guide</a><a href="tutorials.html" aria-current="page">Tutorials</a><a href="models.html">Models</a></nav></div></header>
+<main id="main">
+<div class="wrap doc">
+<nav class="toc" aria-label="On this page" data-toc></nav>
+<div class="article">
+<h1>Tutorials</h1>
+<p class="lede">Three examples: the two case studies of the manuscript and a run with user-supplied data.</p>
+
+<div class="table-wrap"><table>
+<thead><tr><th>Tutorial</th><th>Data</th><th>Models</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td>1. Subarnarekha basin</td><td>CAMELS-IND, daily</td><td>All ten, one pooled model each</td><td>Model comparison and uncertainty estimation at four gauges.</td></tr>
+<tr><td>2. Mahanadi basin</td><td>CAMELS-IND, monthly</td><td>One model per cluster</td><td>Prediction at gauges left out of training (ungauged catchments).</td></tr>
+<tr><td>3. User-supplied data</td><td>Generic CSV tables</td><td>Any</td><td>Use of QUEST-DL without CAMELS-IND.</td></tr>
+</tbody></table></div>
+<p>Before running a tutorial, install the package and choose three folders: one for the data, one for the results and one for the trained models. The scripts of tutorials 1 and 2 are in the repository (<code>CaseStudy1_Subarnarekha/run_case1.py</code> and the <code>Mahanadi_clustering/</code> folder) and use the settings of the manuscript.</p>
+
+<h2 id="tutorial-1">1. Subarnarekha basin: model comparison and uncertainty</h2>
+<p>The four gauges of the basin (6001, 6006, 6007 and 6008) are trained together with one model per architecture and no clustering. Each gauge is evaluated separately. Discharge is modelled at a daily time step with a 30-day input window; training runs until 2000, validation until 2007 and testing afterwards. Every model is trained with the MSE loss, hidden size 64 (32 for the TCN), dropout 0.3 and early stopping on the validation loss.</p>
+<div class="code"><pre><code class="lang-python">from QuestDL.pipeline import QuestRun
+from QuestDL.comparison import compare_models
+
+MODELS = ["LSTMOnlyDyn", "LSTMStatDyn", "EALSTM", "LSTMAttention", "Transformer", "TCN",
+          "GRUOnlyDyn", "GRUStatDyn", "EAGRU", "GRUAttention"]
+MODEL_OPTIONS = {"Transformer": dict(learning_rate=5e-4), "TCN": dict(hidden_size=32)}
+
+base = QuestRun(run_tag="case1_mse", results_dir="/path/Results", model_dir="/path/Saved_models")
+base.load_data(
+    data_dir="/path/to/CAMELS_IND_Catchments_Streamflow_Sufficient",
+    basin_name="Subernarekha",
+    train_basins=None,            # the basin's own gauges
+    holdout_target=False,         # evaluated gauges are in the training set
+    window=30,
+    train_end="2000-12-31", val_end="2007-12-31",
+    target_transform="sqrt",
+    target_scaling="gauge",       # each gauge uses its own mean and standard deviation
+)
+
+runs = {}
+for name in MODELS:
+    run = base.fork()             # shares the loaded data
+    opts = dict(model_name=name, hidden_size=64, dropout=0.3, use_clusters=False, loss="MSE",
+                epochs=2000, batch_size=256, learning_rate=1e-3, early_stopping_patience=100,
+                run_mc_dropout=True, mc_samples=50)
+    opts.update(MODEL_OPTIONS.get(name, {}))
+    run.setup(**opts)
+    run.train(); run.evaluate(); run.save_results(); run.plot()
+    run.uncertainty()             # epistemic: Monte Carlo dropout
+    run.aleatoric()               # input: perturbed forcings
+    runs[name] = run
+
+compare_models(runs, path="/path/Results/Subernarekha/Comparison/case1_mse", title="Subarnarekha")</code></pre></div>
+<h3>Outputs</h3>
+<ul>
+<li><code>Metrics/</code> contains, for every model, the station-wise and combined metrics of the three periods.</li>
+<li><code>&lt;model&gt;/case1_mse/MC_Dropout</code> and <code>Aleatoric</code> contain the uncertainty series and the P- and R-factors of every gauge.</li>
+<li>The figure and table scripts of the manuscript are in <code>CaseStudy1_Subarnarekha/Figure_codes/</code> (<code>make_all.py</code> runs all of them).</li>
+</ul>
+<p>To evaluate one station instead of the whole basin, replace <code>basin_name</code> by <code>gauges=[6006]</code>.</p>
+
+<h2 id="tutorial-2">2. Mahanadi basin: prediction at left-out gauges with clusters</h2>
+<p>The gauges of the basin are grouped into clusters by k-means on static attributes. One gauge per cluster is left out of training, and the model of its cluster predicts it. The number of clusters is chosen with the silhouette score under the condition that every cluster has at least three gauges. The time step is monthly with a 12-month window.</p>
+<h3>Step 1. Cluster the gauges</h3>
+<p><code>Mahanadi_clustering/silhouette_k.py</code> scans the number of clusters and writes <code>cluster_and_tests.json</code>, which holds the cluster of each gauge (<code>cluster_map</code>) and the left-out gauges. The assignment is then passed to <code>QuestRun</code> as a fixed map, so that every run uses the same clusters.</p>
+<h3>Step 2. Train without the left-out gauges</h3>
+<div class="code"><pre><code class="lang-python">import json
+from QuestDL.pipeline import QuestRun
+
+sel = json.load(open("cluster_and_tests.json"))
+cluster_map = sel["cluster_map"]                    # {gauge_id: cluster}
+tests = list(sel["test_stations"].values())         # gauges left out of training
+
+run = QuestRun(run_tag="holdout_monthly", results_dir="/path/Results", model_dir="/path/Saved_models")
+run.load_data(
+    data_dir="/path/to/CAMELS_IND_Catchments_Streamflow_Sufficient",
+    basin_name="Mahanadi",
+    gauges=tests,                 # evaluated gauges
+    train_on="basin",
+    holdout_target=True,          # excluded from training
+    exclude_gauges=[],            # gauges that failed quality control (see qc_mahanadi.py)
+    timestep="monthly", window=12,
+    train_end="2000-12-31", val_end="2007-12-31",
+    target_transform="sqrt", target_scaling="pooled",
+)
+run.setup(model_name="Transformer", loss="MSE", use_clusters=True, cluster_map=cluster_map,
+          hidden_size=32, dropout=0.3, epochs=300, batch_size=64, learning_rate=5e-4,
+          early_stopping_patience=30, samples_per_epoch=None, val_samples=None, seed=0)
+run.train()
+run.evaluate()
+run.save_results()</code></pre></div>
+<p><code>Mahanadi_clustering/run_cluster_holdout.py</code> repeats this for the ten models and five seeds, and also for models trained with the left-out gauges included, for comparison. <code>run_static_ablation.py</code> repeats it while removing groups of static attributes (climate, geology, topography, land cover) or keeping only the catchment area. Both scripts take their settings from environment variables (for example <code>QUESTDL_DATA</code>, <code>HOLDOUT_TIMESTEP</code>, <code>HOLDOUT_MODELS</code> and <code>HOLDOUT_SEEDS</code>) and write metric tables that <code>Mahanadi_clustering/Figure_codes/</code> turns into the manuscript figures.</p>
+<div class="note">A fixed <code>cluster_map</code> switches k-means and cluster merging off. To let QUEST-DL choose the clusters, set <code>use_clusters=True</code>, <code>n_clusters=None</code>, <code>k_min</code>, <code>k_max</code> and <code>min_cluster_gauges</code> instead.</div>
+
+<h2 id="tutorial-3">3. User-supplied data</h2>
+<p>This tutorial uses the generic format, so nothing depends on CAMELS-IND.</p>
+<h3>Step 1. Arrange the files</h3>
+<div class="code tree"><pre><code>my_data/
+  attributes.csv
+  streamflow.csv
+  forcings/
+    G01.csv
+    G02.csv</code></pre></div>
+<div class="code"><pre><code>attributes.csv
+gauge_id,area_km2,lat,lon,basin,elev,forest_frac
+G01,1240,21.3,84.2,Mahanadi,310,0.42
+G02,5320,21.9,83.7,Mahanadi,260,0.37
+
+streamflow.csv                    forcings/G01.csv
+date,G01,G02                      date,precip,temp,pet
+2001-01-01,12.4,55.0              2001-01-01,0.0,18.2,2.9
+2001-01-02,11.9,53.2              2001-01-02,1.4,17.6,2.7</code></pre></div>
+<p>If the data are in one long table (date, gauge, discharge and forcings in the same rows), the files can be written with pandas:</p>
+<div class="code"><pre><code class="lang-python">import pandas as pd
+from pathlib import Path
+
+df = pd.read_csv("long_table.csv", parse_dates=["date"])      # columns: date, gauge_id, q, precip, temp, pet
+out = Path("my_data"); (out / "forcings").mkdir(parents=True, exist_ok=True)
+df.pivot(index="date", columns="gauge_id", values="q").to_csv(out / "streamflow.csv")
+for gid, g in df.groupby("gauge_id"):
+    g[["date", "precip", "temp", "pet"]].to_csv(out / "forcings" / f"{gid}.csv", index=False)</code></pre></div>
+<h3>Step 2. Check the folder</h3>
+<div class="code"><pre><code class="lang-python">from QuestDL.preprocessing.generic import check_data
+check_data("my_data")      # lists gauges, groups and variables; stops with a message if the layout is invalid</code></pre></div>
+<h3>Step 3. Run</h3>
+<div class="code"><pre><code class="lang-python">from QuestDL.pipeline import QuestRun
+
+run = QuestRun(run_tag="own_v1", results_dir="/path/Results", model_dir="/path/Saved_models")
+run.load_data(
+    data_dir="my_data",
+    data_format="generic",
+    data_schema=dict(log_dyn_vars=["precip"]),   # other keys: area_unit, date_format, ...
+    discharge_unit="m3s",
+    basin_name="Mahanadi",                       # the group to evaluate (value of the basin column)
+    window=365, train_end="2005-12-31", val_end="2010-12-31",
+)
+run.setup(model_name="GRUStatDyn", epochs=100, use_clusters=False)
+run.train()
+run.evaluate()
+run.save_results()
+run.plot()</code></pre></div>
+<p>If the attribute table has no <code>basin</code> column, all gauges form one group and <code>basin_name</code> is only its label. The forcings must cover the training dates. With enough gauges, <code>use_clusters=True</code> can be used as in tutorial 2. The map in the overview figure is omitted if the table has no <code>lat</code> and <code>lon</code> columns.</p>
+</div></div>
+
+</main>
+<footer class="site-footer"><div class="wrap">
+<p>QUEST-DL is a PyTorch package for streamflow estimation on CAMELS-IND catchments and user-supplied data. Figures and tables on the case-study page are taken from the accompanying manuscript.</p>
+<p>Developed and maintained by Jyoti Yadav and Aatish Anshuman, Indian Institute of Technology Bhubaneswar, India.</p>
+</div></footer>
+<script src="assets/site.js"></script>
+</body>
+</html>
